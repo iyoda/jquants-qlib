@@ -422,18 +422,22 @@ class ProviderListingTests(_Workspace):
 
     def test_disabled_survives_a_listing_entry_that_cannot_be_removed(self) -> None:
         self._enabled_build()
+        before = self.listing_files()
         real_unlink = Path.unlink
+        removed: list[str] = []
 
         def second_file_is_locked(path: Path, missing_ok: bool = False) -> None:
-            if path.name == "2031-12-30.json":
+            if removed:
                 raise PermissionError("denied")
             real_unlink(path, missing_ok=missing_ok)
+            removed.append(path.name)
 
         with mock.patch.object(Path, "unlink", autospec=True, side_effect=second_file_is_locked):
             with self.assertLogs("jqqlib", level="WARNING") as logs:
                 self.assertIsNone(pipeline.provider_listing({}, self.qlib_dir, fetch=True))
         self.assertIn("could not be examined or fully removed (PermissionError)", logs.output[0])
-        self.assertEqual(self.listing_files(), ["2031-12-30.json"])
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(self.listing_files(), [name for name in before if name not in removed])
         self.assertEqual(self.provider_entries(), ["calendars", "dataset_manifest.json", "listing"])
 
     def test_enabled_with_fetch_stores_and_writes_the_targets_from_first_year_on(self) -> None:
@@ -561,8 +565,10 @@ class BuildWithListingTests(unittest.TestCase):
         return stable
 
     def test_a_disabled_build_matches_a_build_without_the_section(self) -> None:
-        plain = self.build("plain", "")
-        disabled = self.build("disabled", f"listing:\n  enabled: false\n  raw_dir: {self.root / 'raw'}\n")
+        # build_id starts with the build time in seconds; both builds get the same one.
+        with mock.patch("jqqlib.manifest._utc_now", return_value="2031-01-10T00:00:00Z"):
+            plain = self.build("plain", "")
+            disabled = self.build("disabled", f"listing:\n  enabled: false\n  raw_dir: {self.root / 'raw'}\n")
         self.assertEqual(
             sorted(path.name for path in plain.iterdir()), sorted(path.name for path in disabled.iterdir())
         )
